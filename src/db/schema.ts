@@ -253,6 +253,35 @@ export const evidenceNotes = pgTable('evidence_notes', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
+export const safeRelayMessages = pgTable('safe_relay_messages', {
+  id: serial('id').primaryKey(),
+  matchId: integer('match_id')
+    .references(() => matches.id)
+    .notNull(),
+  senderProfileId: integer('sender_profile_id').references(() => profiles.id),
+  senderRole: text('sender_role').notNull(), // 'OWNER' | 'FINDER' | 'ADMIN' | 'AI_COACH'
+  callsign: text('callsign').notNull(),
+  body: text('body').notNull(),
+  piiRedacted: boolean('pii_redacted').notNull().default(false),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const handoverPlans = pgTable('handover_plans', {
+  id: serial('id').primaryKey(),
+  matchId: integer('match_id')
+    .references(() => matches.id)
+    .notNull()
+    .unique(),
+  safeSpot: text('safe_spot').notNull(),
+  scheduledWindow: text('scheduled_window').notNull(),
+  handoverPin: text('handover_pin').notNull(),
+  status: text('status').notNull().default('PROPOSED'), // 'PROPOSED' | 'CONFIRMED' | 'COMPLETED'
+  createdById: integer('created_by_id')
+    .references(() => profiles.id)
+    .notNull(),
+  updatedAt: timestamp('updated_at').defaultNow().notNull(),
+});
+
 export const profilesRelations = relations(profiles, ({ many }) => ({
   lostItems: many(lostItems),
   foundItems: many(foundItems),

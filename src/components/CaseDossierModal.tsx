@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { X, Shield, Eye, Network, MessageSquarePlus, CheckCircle2, MapPin, Calendar, Mail } from 'lucide-react';
 import { EvidenceImage } from './EvidenceImage.tsx';
 import { postCaseNote } from '../lib/api.ts';
@@ -32,6 +32,47 @@ export function CaseDossierModal({
   const [noteInput, setNoteInput] = useState('');
   const [noteError, setNoteError] = useState<string | null>(null);
   const [savingNote, setSavingNote] = useState(false);
+  const closeButtonRef = useRef<HTMLButtonElement | null>(null);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    closeButtonRef.current?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onClose();
+        return;
+      }
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusables = dialogRef.current.querySelectorAll<HTMLElement>(
+          'button:not([disabled]), [href], input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (event.shiftKey && document.activeElement === first) {
+          event.preventDefault();
+          last.focus();
+        } else if (!event.shiftKey && document.activeElement === last) {
+          event.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      if (
+        previouslyFocused &&
+        previouslyFocused !== document.body &&
+        document.contains(previouslyFocused)
+      ) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [onClose]);
 
   const relatedMatches = matches.filter(
     (m) => m.lostCaseCode === dossier.caseCode || m.foundCaseCode === dossier.caseCode,
@@ -58,9 +99,15 @@ export function CaseDossierModal({
       className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-end"
       role="dialog"
       aria-modal="true"
-      aria-label={`Case dossier ${dossier.caseCode}`}
+      aria-labelledby="case-dossier-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="w-full max-w-2xl h-full bg-[#0C101B] border-l border-white/12 overflow-y-auto p-6 space-y-6">
+      <div
+        ref={dialogRef}
+        className="w-full max-w-2xl h-full bg-[#0C101B] border-l border-white/12 overflow-y-auto p-6 space-y-6"
+      >
         {/* Top Bar */}
         <div className="flex items-start justify-between gap-4 pb-4 border-b border-white/10">
           <div>
@@ -87,7 +134,7 @@ export function CaseDossierModal({
                 </>
               )}
             </div>
-            <h2 className="font-display text-2xl font-bold text-[#F4F5F7] mt-1.5">
+            <h2 id="case-dossier-title" className="font-display text-2xl font-bold text-[#F4F5F7] mt-1.5">
               {dossier.itemName}
             </h2>
             <p className="text-xs text-slate-400 mt-1">
@@ -102,17 +149,18 @@ export function CaseDossierModal({
                 onClick={() => onDraftCaseEmail(dossier)}
                 className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium border border-[#35D6F2]/35 bg-[#35D6F2]/10 text-[#35D6F2] hover:bg-[#35D6F2]/20 rounded-md cursor-pointer whitespace-nowrap"
               >
-                <Mail className="w-3.5 h-3.5" />
+                <Mail className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>Draft Gmail</span>
               </button>
             )}
             <button
+              ref={closeButtonRef}
               type="button"
               onClick={onClose}
               aria-label="Close case dossier"
               className="p-2 text-slate-400 hover:text-[#F4F5F7] border border-white/10 rounded-md cursor-pointer"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
         </div>

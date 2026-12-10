@@ -2,10 +2,12 @@ import { useRef, useState } from 'react';
 import { Upload, CheckCircle2, ShieldAlert, AlertTriangle, Sparkles } from 'lucide-react';
 import { CAMPUS_ZONES, ITEM_CATEGORIES } from '../utils/investigation.ts';
 import {
+  requestReportAiPrefill,
   resizeImageFileToDataUrl,
   submitFoundReport,
   submitLostReport,
   uploadEvidencePhoto,
+  type AiPrefillResponseDTO,
 } from '../lib/api.ts';
 
 interface ReportFormViewProps {
@@ -39,6 +41,8 @@ export function ReportFormView({
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [uploadedPhotoUrl, setUploadedPhotoUrl] = useState<string | null>(null);
   const [uploadingPhoto, setUploadingPhoto] = useState(false);
+  const [analyzingPhoto, setAnalyzingPhoto] = useState(false);
+  const [aiPrefillInfo, setAiPrefillInfo] = useState<AiPrefillResponseDTO | null>(null);
 
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [serverError, setServerError] = useState<string | null>(null);
@@ -51,6 +55,7 @@ export function ReportFormView({
   } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const lastAnalyzedPhotoRef = useRef<string | null>(null);
 
   const validate = () => {
     const errors: Record<string, string> = {};
@@ -78,6 +83,8 @@ export function ReportFormView({
     try {
       const dataUrl = await resizeImageFileToDataUrl(file, 1000);
       setPhotoPreview(dataUrl);
+      setAiPrefillInfo(null);
+      lastAnalyzedPhotoRef.current = null;
       if (isAuthenticated) {
         const res = await uploadEvidencePhoto(dataUrl);
         setUploadedPhotoUrl(res.photoUrl);
@@ -86,6 +93,35 @@ export function ReportFormView({
       setServerError(err instanceof Error ? err.message : 'Photograph processing failed.');
     } finally {
       setUploadingPhoto(false);
+    }
+  };
+
+  const handleAiAutoFill = async () => {
+    if (!photoPreview) return;
+    // Prevent redundant network calls if the same image was already analyzed in this session
+    if (lastAnalyzedPhotoRef.current === photoPreview && aiPrefillInfo) {
+      if (aiPrefillInfo.itemName) setItemName(aiPrefillInfo.itemName);
+      if (aiPrefillInfo.category) setCategory(aiPrefillInfo.category);
+      if (aiPrefillInfo.color) setColor(aiPrefillInfo.color);
+      if (aiPrefillInfo.description) setDescription(aiPrefillInfo.description);
+      return;
+    }
+    setAnalyzingPhoto(true);
+    setServerError(null);
+    try {
+      const result = await requestReportAiPrefill(photoPreview, mode);
+      lastAnalyzedPhotoRef.current = photoPreview;
+      setAiPrefillInfo(result);
+      if (result.itemName) setItemName(result.itemName);
+      if (result.category) setCategory(result.category);
+      if (result.color) setColor(result.color);
+      if (result.description) setDescription(result.description);
+    } catch (err) {
+      setServerError(
+        err instanceof Error ? err.message : 'SPECTRA Smart Image Recognition could not analyze this photo.',
+      );
+    } finally {
+      setAnalyzingPhoto(false);
     }
   };
 
@@ -271,13 +307,18 @@ export function ReportFormView({
             <input
               id="report-item-name"
               type="text"
+              required
+              aria-invalid={Boolean(fieldErrors.itemName)}
+              aria-describedby={fieldErrors.itemName ? 'err-item-name' : undefined}
               value={itemName}
               onChange={(e) => setItemName(e.target.value)}
               placeholder={mode === 'lost' ? 'e.g. Silver Wristwatch' : 'e.g. Black Wireless Earbuds'}
               className="w-full bg-[#0C101B] border border-white/12 rounded-md px-3 py-2 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#35D6F2]"
             />
             {fieldErrors.itemName && (
-              <p className="text-xs text-[#FF5263] mt-1">{fieldErrors.itemName}</p>
+              <p id="err-item-name" role="alert" className="text-xs text-[#FF5263] mt-1">
+                {fieldErrors.itemName}
+              </p>
             )}
           </div>
 
@@ -308,12 +349,19 @@ export function ReportFormView({
             <input
               id="report-color"
               type="text"
+              required
+              aria-invalid={Boolean(fieldErrors.color)}
+              aria-describedby={fieldErrors.color ? 'err-color' : undefined}
               value={color}
               onChange={(e) => setColor(e.target.value)}
               placeholder="e.g. Matte Black / Silver"
               className="w-full bg-[#0C101B] border border-white/12 rounded-md px-3 py-2 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#35D6F2]"
             />
-            {fieldErrors.color && <p className="text-xs text-[#FF5263] mt-1">{fieldErrors.color}</p>}
+            {fieldErrors.color && (
+              <p id="err-color" role="alert" className="text-xs text-[#FF5263] mt-1">
+                {fieldErrors.color}
+              </p>
+            )}
           </div>
 
           <div>
@@ -323,12 +371,17 @@ export function ReportFormView({
             <input
               id="report-date"
               type="date"
+              required
+              aria-invalid={Boolean(fieldErrors.eventDate)}
+              aria-describedby={fieldErrors.eventDate ? 'err-date' : undefined}
               value={eventDate}
               onChange={(e) => setEventDate(e.target.value)}
               className="w-full bg-[#0C101B] border border-white/12 rounded-md px-3 py-2 text-sm font-mono text-[#F4F5F7] focus:outline-none focus:border-[#35D6F2]"
             />
             {fieldErrors.eventDate && (
-              <p className="text-xs text-[#FF5263] mt-1">{fieldErrors.eventDate}</p>
+              <p id="err-date" role="alert" className="text-xs text-[#FF5263] mt-1">
+                {fieldErrors.eventDate}
+              </p>
             )}
           </div>
 
@@ -410,13 +463,18 @@ export function ReportFormView({
           <textarea
             id="report-description"
             rows={3}
+            required
+            aria-invalid={Boolean(fieldErrors.description)}
+            aria-describedby={fieldErrors.description ? 'err-description' : undefined}
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             placeholder="Describe general appearance, brand style, casing, and context without revealing secret verification details..."
             className="w-full bg-[#0C101B] border border-white/12 rounded-md px-3 py-2 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#35D6F2]"
           />
           {fieldErrors.description && (
-            <p className="text-xs text-[#FF5263] mt-1">{fieldErrors.description}</p>
+            <p id="err-description" role="alert" className="text-xs text-[#FF5263] mt-1">
+              {fieldErrors.description}
+            </p>
           )}
         </div>
 
@@ -428,13 +486,18 @@ export function ReportFormView({
             <textarea
               id="report-private"
               rows={2}
+              required
+              aria-invalid={Boolean(fieldErrors.privateCharacteristics)}
+              aria-describedby={fieldErrors.privateCharacteristics ? 'err-private' : undefined}
               value={privateCharacteristics}
               onChange={(e) => setPrivateCharacteristics(e.target.value)}
               placeholder="e.g. Engraved initials on back, custom Bluetooth name, contents inside pocket, serial last 4 digits..."
               className="w-full bg-[#0C101B] border border-[#8B6CFF]/35 rounded-md px-3 py-2 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#8B6CFF]"
             />
             {fieldErrors.privateCharacteristics && (
-              <p className="text-xs text-[#FF5263] mt-1">{fieldErrors.privateCharacteristics}</p>
+              <p id="err-private" role="alert" className="text-xs text-[#FF5263] mt-1">
+                {fieldErrors.privateCharacteristics}
+              </p>
             )}
           </div>
         ) : (
@@ -445,13 +508,18 @@ export function ReportFormView({
             <input
               id="report-custody"
               type="text"
+              required
+              aria-invalid={Boolean(fieldErrors.custodyInfo)}
+              aria-describedby={fieldErrors.custodyInfo ? 'err-custody' : undefined}
               value={custodyInfo}
               onChange={(e) => setCustodyInfo(e.target.value)}
               placeholder="e.g. Turned in to Central Library Circulation Safe #2"
               className="w-full bg-[#0C101B] border border-[#FFB547]/35 rounded-md px-3 py-2 text-sm text-[#F4F5F7] focus:outline-none focus:border-[#FFB547]"
             />
             {fieldErrors.custodyInfo && (
-              <p className="text-xs text-[#FF5263] mt-1">{fieldErrors.custodyInfo}</p>
+              <p id="err-custody" role="alert" className="text-xs text-[#FF5263] mt-1">
+                {fieldErrors.custodyInfo}
+              </p>
             )}
           </div>
         )}
@@ -484,25 +552,79 @@ export function ReportFormView({
               <p className="text-xs text-slate-300">
                 Upload a JPEG, PNG, or WebP photograph (max 5 MB). SPECTRA evaluates clarity and generates visual embeddings automatically.
               </p>
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={uploadingPhoto}
-                className="px-3.5 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#F4F5F7] rounded transition-colors cursor-pointer"
-              >
-                {uploadingPhoto
-                  ? 'Uploading Photograph...'
-                  : photoPreview
-                    ? 'Replace Photograph'
-                    : 'Choose Photograph'}
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={uploadingPhoto || analyzingPhoto}
+                  className="px-3.5 py-1.5 text-xs font-medium bg-white/10 hover:bg-white/15 text-[#F4F5F7] rounded transition-colors cursor-pointer"
+                >
+                  {uploadingPhoto
+                    ? 'Uploading Photograph...'
+                    : photoPreview
+                      ? 'Replace Photograph'
+                      : 'Choose Photograph'}
+                </button>
+                {photoPreview && (
+                  <button
+                    type="button"
+                    onClick={() => void handleAiAutoFill()}
+                    disabled={analyzingPhoto || uploadingPhoto}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold bg-[#181336] border border-[#8B6CFF]/50 text-[#D4C7FF] hover:bg-[#231B4B] rounded transition-colors cursor-pointer disabled:opacity-55"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{analyzingPhoto ? 'Analyzing with SPECTRA...' : 'Auto-Fill Fields with AI'}</span>
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+
+          {aiPrefillInfo && (
+            <div className="mt-3 p-3.5 rounded-md bg-[#0B1424] border border-[#35D6F2]/30 space-y-2 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-[#35D6F2]">
+                  SPECTRA SMART IMAGE RECOGNITION · REVIEW &amp; EDIT ANY FIELD ABOVE
+                </span>
+                <span
+                  className={`font-mono text-[10px] px-2 py-0.5 rounded border ${
+                    aiPrefillInfo.qualityAssessment === 'CLEAR'
+                      ? 'border-emerald-400/40 text-emerald-300 bg-emerald-500/10'
+                      : 'border-[#FFB547]/40 text-[#FFD08A] bg-[#FFB547]/10'
+                  }`}
+                >
+                  CLARITY: {aiPrefillInfo.qualityAssessment}
+                </span>
+              </div>
+              <p className="text-slate-300">
+                <span className="text-slate-400">Detected Brand/Model:</span> {aiPrefillInfo.brandOrModel} ·{' '}
+                <span className="text-slate-400">Quality Note:</span> {aiPrefillInfo.qualityTip}
+              </p>
+              {aiPrefillInfo.possibleDuplicates.length > 0 && (
+                <div className="p-2.5 rounded bg-[#FFB547]/10 border border-[#FFB547]/30 text-[#FFD79A]">
+                  <p className="font-semibold text-[11px]">
+                    Possible Duplicate Listing Detected ({aiPrefillInfo.possibleDuplicates.length})
+                  </p>
+                  <p className="text-[11px] mt-0.5">
+                    Similar active report(s):{' '}
+                    {aiPrefillInfo.possibleDuplicates
+                      .map((d) => `${d.caseCode} — ${d.itemName} (${d.generalLocation})`)
+                      .join('; ')}
+                    . Verify before filing a duplicate.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
         </div>
 
         {serverError && (
-          <div className="p-3.5 rounded-md bg-[#FF5263]/10 border border-[#FF5263]/35 text-xs text-[#FF8C97] flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 shrink-0 text-[#FF5263]" />
+          <div
+            role="alert"
+            aria-live="assertive"
+            className="p-3.5 rounded-md bg-[#FF5263]/10 border border-[#FF5263]/35 text-xs text-[#FF8C97] flex items-center gap-2"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 text-[#FF5263]" aria-hidden="true" />
             <span>{serverError}</span>
           </div>
         )}

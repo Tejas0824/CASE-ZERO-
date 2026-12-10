@@ -1,0 +1,18 @@
+import { useEffect, useState } from 'react';
+
+/**
+ * Debounces a rapidly changing value (such as search input) to avoid redundant
+ * filtering or network calls on every keystroke.
+ */
+export function useDebouncedValue<T>(value: T, delayMs = 200): T {
+  const [debounced, setDebounced] = useState<T>(value);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebounced(value);
+    }, delayMs);
+    return () => window.clearTimeout(timer);
+  }, [value, delayMs]);
+
+  return debounced;
+}

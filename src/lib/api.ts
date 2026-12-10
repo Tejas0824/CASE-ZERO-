@@ -212,6 +212,112 @@ export async function updateUserRole(userId: number, role: 'investigator' | 'adm
   return parseJson<{ ok: boolean; role: string }>(res);
 }
 
+export interface SafeRelayMessageDTO {
+  id: number;
+  senderRole: string;
+  callsign: string;
+  body: string;
+  piiRedacted: boolean;
+  createdAt: string;
+}
+
+export interface HandoverPlanDTO {
+  id: number;
+  safeSpot: string;
+  scheduledWindow: string;
+  status: string;
+  handoverPin: string;
+  updatedAt: string;
+}
+
+export interface SafeRelayThreadDTO {
+  matchId: number;
+  lostCaseCode: string;
+  foundCaseCode: string;
+  itemName: string;
+  category: string;
+  generalLocation: string;
+  foundLocation: string;
+  overallScore: number;
+  matchStatus: string;
+  claimStatus: string | null;
+  isRecovered: boolean;
+  stages: Array<{
+    step: number;
+    id: string;
+    label: string;
+    division: string;
+    state: 'completed' | 'active' | 'pending';
+    detail: string;
+  }>;
+  handoverPlan: HandoverPlanDTO | null;
+  messages: SafeRelayMessageDTO[];
+}
+
+export async function fetchSafeRelayThread(matchId: number): Promise<SafeRelayThreadDTO> {
+  const res = await optionalAuthFetch(`/api/relay/${matchId}`);
+  return parseJson<SafeRelayThreadDTO>(res);
+}
+
+export async function sendSafeRelayMessage(
+  matchId: number,
+  body: string,
+): Promise<{ message: SafeRelayMessageDTO; redactedTypes: string[] }> {
+  const res = await authFetch(`/api/relay/${matchId}/messages`, {
+    method: 'POST',
+    body: JSON.stringify({ body }),
+  });
+  return parseJson<{ message: SafeRelayMessageDTO; redactedTypes: string[] }>(res);
+}
+
+export async function scheduleSafeHandover(
+  matchId: number,
+  payload: { safeSpot: string; scheduledWindow: string },
+): Promise<{ handoverPlan: HandoverPlanDTO }> {
+  const res = await authFetch(`/api/relay/${matchId}/handover`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+  return parseJson<{ handoverPlan: HandoverPlanDTO }>(res);
+}
+
+export async function requestAiRelayDraft(
+  matchId: number,
+): Promise<{ draftMessage: string; safetyTips: string[] }> {
+  const res = await authFetch(`/api/relay/${matchId}/ai-suggest`, {
+    method: 'POST',
+  });
+  return parseJson<{ draftMessage: string; safetyTips: string[] }>(res);
+}
+
+export interface AiPrefillResponseDTO {
+  itemName: string;
+  category: string;
+  color: string;
+  brandOrModel: string;
+  description: string;
+  distinguishingFeatures: string[];
+  qualityAssessment: 'CLEAR' | 'MODERATE' | 'UNCLEAR';
+  qualityTip: string;
+  possibleDuplicates: Array<{
+    caseCode: string;
+    itemName: string;
+    generalLocation: string;
+    eventDate: string;
+  }>;
+}
+
+export async function requestReportAiPrefill(
+  imageDataUrl: string,
+  mode: 'lost' | 'found',
+): Promise<AiPrefillResponseDTO> {
+  const res = await optionalAuthFetch('/api/reports/ai-prefill', {
+    method: 'POST',
+    body: JSON.stringify({ imageDataUrl, mode }),
+  });
+  return parseJson<AiPrefillResponseDTO>(res);
+}
+
 export function resizeImageFileToDataUrl(file: File, maxDimension = 1000): Promise<string> {
   return new Promise((resolve, reject) => {
     const allowed = ['image/jpeg', 'image/png', 'image/webp'];

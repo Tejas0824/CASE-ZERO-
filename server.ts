@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
+import http from 'node:http';
 import path from 'node:path';
 import express from 'express';
 import dotenv from 'dotenv';
 import { desc, eq } from 'drizzle-orm';
 import { z } from 'zod';
-import { db } from './src/db/index.ts';
+import { checkDatabaseConnectivity, db } from './src/db/index.ts';
 import {
   agentActivity,
   claims,
@@ -42,6 +43,22 @@ import {
   runSentinelGenerateQuestions,
   runSpectraAnalysis,
 } from './src/server/orionAgents.ts';
+import { attachOrionLiveWebSocket } from './src/server/orionLiveBridge.ts';
+import { registerSafeRelayRoutes } from './src/server/safeRelayRoutes.ts';
+import {
+  applySecurityHeaders,
+  canAccessClaimDetails,
+  getClientRateKey,
+  isValidCaseCode,
+} from './src/server/security.ts';
+import {
+  createRateLimiterFromEnv,
+  getActiveStoreBackend,
+} from './src/server/distributedStore.ts';
+import {
+  logStartupEnvironmentSummary,
+  validateServerEnvironment,
+} from './src/server/envConfig.ts';
 import { optionalAuth, requireAuth, type AuthRequest } from './src/middleware/auth.ts';
 import {
   resolveCampusCoordinates,
@@ -51,8 +68,16 @@ import {
 dotenv.config();
 
 const app = express();
+app.disable('x-powered-by');
 app.set('trust proxy', 1);
+app.use(applySecurityHeaders);
 app.use(express.json({ limit: '12mb' }));
+
+// Pluggable sliding-window rate limiters (in-memory default, shared Redis/Memorystore when REDIS_URL is set)
+const orionChatLimiter = createRateLimiterFromEnv({ maxRequests: 20, windowMs: 60_000 });
+const uploadLimiter = createRateLimiterFromEnv({ maxRequests: 20, windowMs: 60_000 });
+const reportSubmitLimiter = createRateLimiterFromEnv({ maxRequests: 12, windowMs: 60_000 });
+const claimLimiter = createRateLimiterFromEnv({ maxRequests: 15, windowMs: 60_000 });
 
 // ---------- Validation Schemas ----------
 
@@ -126,6 +151,10 @@ const adminDecisionSchema = z.object({
   adminNotes: z.string().trim().max(600).optional(),
   handoverMethod: z.string().trim().max(160).optional(),
   thankYouMessage: z.string().trim().max(400).optional(),
+});
+
+const adminRoleSchema = z.object({
+  role: z.enum(['admin', 'investigator']),
 });
 
 function sanitizePhotoUrl(url: string | null | undefined): string | null {
@@ -263,6 +292,12 @@ app.get('/api/assets/:id', async (req, res) => {
 
 app.post('/api/uploads', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const limit = await uploadLimiter.consume(getClientRateKey(req, 'uploads'));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Upload rate limit reached. Please wait a moment.' });
+      return;
+    }
     const parsed = uploadSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Invalid image payload.' });
@@ -290,6 +325,12 @@ app.post('/api/uploads', requireAuth, async (req: AuthRequest, res) => {
 
 app.post('/api/reports/lost', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const limit = await reportSubmitLimiter.consume(getClientRateKey(req, 'reports'));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Too many report submissions. Please wait a minute.' });
+      return;
+    }
     const parsed = lostReportSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -376,6 +417,12 @@ app.post('/api/reports/lost', requireAuth, async (req: AuthRequest, res) => {
 
 app.post('/api/reports/found', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const limit = await reportSubmitLimiter.consume(getClientRateKey(req, 'reports'));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Too many report submissions. Please wait a minute.' });
+      return;
+    }
     const parsed = foundReportSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({
@@ -480,6 +527,19 @@ app.post('/api/cases/:caseCode/notes', requireAuth, async (req: AuthRequest, res
     }
 
     const caseCode = String(req.params.caseCode || '').trim();
+    if (!isValidCaseCode(caseCode)) {
+      res.status(400).json({ error: 'Invalid case code format.' });
+      return;
+    }
+    const [[lostExists], [foundExists]] = await Promise.all([
+      db.select({ id: lostItems.id }).from(lostItems).where(eq(lostItems.caseCode, caseCode)).limit(1),
+      db.select({ id: foundItems.id }).from(foundItems).where(eq(foundItems.caseCode, caseCode)).limit(1),
+    ]);
+    if (!lostExists && !foundExists) {
+      res.status(404).json({ error: 'Case dossier not found.' });
+      return;
+    }
+
     const [note] = await db
       .insert(evidenceNotes)
       .values({
@@ -519,14 +579,41 @@ app.patch('/api/cases/:caseCode/position', requireAuth, async (req: AuthRequest,
       return;
     }
     const caseCode = String(req.params.caseCode || '').trim();
-    await db
-      .update(lostItems)
-      .set({ boardX: parsed.data.boardX, boardY: parsed.data.boardY })
-      .where(eq(lostItems.caseCode, caseCode));
-    await db
-      .update(foundItems)
-      .set({ boardX: parsed.data.boardX, boardY: parsed.data.boardY })
-      .where(eq(foundItems.caseCode, caseCode));
+    if (!isValidCaseCode(caseCode)) {
+      res.status(400).json({ error: 'Invalid case code format.' });
+      return;
+    }
+    const viewer = await resolveViewerProfile(req);
+    if (!viewer) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const [[lostRow], [foundRow]] = await Promise.all([
+      db.select().from(lostItems).where(eq(lostItems.caseCode, caseCode)).limit(1),
+      db.select().from(foundItems).where(eq(foundItems.caseCode, caseCode)).limit(1),
+    ]);
+    const target = lostRow ?? foundRow;
+    if (!target) {
+      res.status(404).json({ error: 'Case dossier not found.' });
+      return;
+    }
+    if (viewer.role !== 'admin' && target.reporterId !== viewer.id) {
+      res.status(403).json({ error: 'Only the case owner or an administrator may move this dossier.' });
+      return;
+    }
+
+    if (lostRow) {
+      await db
+        .update(lostItems)
+        .set({ boardX: parsed.data.boardX, boardY: parsed.data.boardY })
+        .where(eq(lostItems.id, lostRow.id));
+    } else if (foundRow) {
+      await db
+        .update(foundItems)
+        .set({ boardX: parsed.data.boardX, boardY: parsed.data.boardY })
+        .where(eq(foundItems.id, foundRow.id));
+    }
     res.json({ ok: true });
   } catch (error) {
     console.error('Update board position failed:', error);
@@ -536,6 +623,12 @@ app.patch('/api/cases/:caseCode/position', requireAuth, async (req: AuthRequest,
 
 app.post('/api/orion/chat', optionalAuth, async (req: AuthRequest, res) => {
   try {
+    const limit = await orionChatLimiter.consume(getClientRateKey(req, 'orion'));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'ORION AI rate limit reached. Please wait a moment before asking again.' });
+      return;
+    }
     const parsed = orionChatSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message ?? 'Invalid ORION message.' });
@@ -591,8 +684,48 @@ app.get('/api/claims', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
+app.get('/api/claims/:id', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const claimId = Number(req.params.id);
+    if (!Number.isInteger(claimId) || claimId <= 0) {
+      res.status(400).json({ error: 'Invalid claim ID.' });
+      return;
+    }
+    const viewer = await resolveViewerProfile(req);
+    if (!viewer) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+    const [claimRow] = await db.select().from(claims).where(eq(claims.id, claimId)).limit(1);
+    if (!claimRow) {
+      res.status(404).json({ error: 'Claim not found.' });
+      return;
+    }
+    if (!canAccessClaimDetails(viewer, claimRow.claimantId)) {
+      res.status(403).json({ error: 'Forbidden: Only the claimant or an administrator may access this claim.' });
+      return;
+    }
+    const list = await getClaimsForViewer(viewer);
+    const dto = list.find((c) => c.id === claimRow.id);
+    if (!dto) {
+      res.status(404).json({ error: 'Claim not found.' });
+      return;
+    }
+    res.json({ claim: dto });
+  } catch (error) {
+    console.error('GET /api/claims/:id failed:', error);
+    res.status(500).json({ error: 'Unable to load claim details.' });
+  }
+});
+
 app.post('/api/claims', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const limit = await claimLimiter.consume(getClientRateKey(req, 'claims'));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Too many verification requests. Please wait a moment.' });
+      return;
+    }
     const parsed = initiateClaimSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: 'Select a valid match to open a verification claim.' });
@@ -672,13 +805,18 @@ app.post('/api/claims', requireAuth, async (req: AuthRequest, res) => {
     res.status(201).json({ claim: dto });
   } catch (error) {
     console.error('POST /api/claims failed:', error);
-    const msg = error instanceof Error ? error.message : 'Unable to initiate verification claim.';
-    res.status(502).json({ error: msg });
+    res.status(502).json({ error: formatAiError(error) });
   }
 });
 
 app.post('/api/claims/:id/verify', requireAuth, async (req: AuthRequest, res) => {
   try {
+    const limit = await claimLimiter.consume(getClientRateKey(req, 'claims-verify'));
+    if (!limit.allowed) {
+      res.setHeader('Retry-After', String(limit.retryAfterSec));
+      res.status(429).json({ error: 'Too many verification attempts. Please wait a moment.' });
+      return;
+    }
     const claimId = Number(req.params.id);
     if (!Number.isInteger(claimId) || claimId <= 0) {
       res.status(400).json({ error: 'Invalid claim ID.' });
@@ -764,8 +902,7 @@ app.post('/api/claims/:id/verify', requireAuth, async (req: AuthRequest, res) =>
     res.json({ claim: dto });
   } catch (error) {
     console.error('POST /api/claims/:id/verify failed:', error);
-    const msg = error instanceof Error ? error.message : 'Verification evaluation failed.';
-    res.status(502).json({ error: msg });
+    res.status(502).json({ error: formatAiError(error) });
   }
 });
 
@@ -970,20 +1107,55 @@ app.patch('/api/admin/users/:id/role', requireAuth, async (req: AuthRequest, res
       return;
     }
     const targetId = Number(req.params.id);
-    const role = req.body?.role === 'admin' ? 'admin' : 'investigator';
     if (!Number.isInteger(targetId) || targetId <= 0) {
       res.status(400).json({ error: 'Invalid user ID.' });
       return;
     }
-    await db
+    const parsedRole = adminRoleSchema.safeParse(req.body);
+    if (!parsedRole.success) {
+      res.status(400).json({ error: 'Role must be either admin or investigator.' });
+      return;
+    }
+    if (targetId === viewer.id && parsedRole.data.role !== 'admin') {
+      res.status(400).json({ error: 'Administrators cannot revoke their own admin access.' });
+      return;
+    }
+    const [updated] = await db
       .update(profiles)
-      .set({ role, updatedAt: new Date() })
-      .where(eq(profiles.id, targetId));
-    res.json({ ok: true, role });
+      .set({ role: parsedRole.data.role, updatedAt: new Date() })
+      .where(eq(profiles.id, targetId))
+      .returning({ id: profiles.id, role: profiles.role });
+    if (!updated) {
+      res.status(404).json({ error: 'Target investigator account not found.' });
+      return;
+    }
+    res.json({ ok: true, role: updated.role });
   } catch (error) {
     console.error('Admin user role update failed:', error);
     res.status(500).json({ error: 'Failed to update user role.' });
   }
+});
+
+registerSafeRelayRoutes(app);
+
+// Secret-safe readiness & health endpoint for Cloud Run / load balancers / ops checks
+app.get('/api/health', async (_req, res) => {
+  const dbHealth = await checkDatabaseConnectivity();
+  const envReport = validateServerEnvironment(process.env);
+  const backend = getActiveStoreBackend();
+  const overallOk = dbHealth.ok && envReport.ok;
+
+  res.status(overallOk ? 200 : 503).json({
+    status: overallOk ? 'ok' : 'degraded',
+    database: dbHealth.ok ? 'connected' : 'unreachable',
+    databaseLatencyMs: dbHealth.latencyMs,
+    cacheBackend: backend,
+    rateLimiterBackend: backend,
+    geminiConfigured: envReport.geminiConfigured,
+    environment: envReport.mode,
+    warningsCount: envReport.warnings.length,
+    uptimeSec: Math.round(process.uptime()),
+  });
 });
 
 // ---------- Server Bootstrap (Vite Dev Middleware / Static Dist) ----------
@@ -991,6 +1163,7 @@ app.patch('/api/admin/users/:id/role', requireAuth, async (req: AuthRequest, res
 async function startServer() {
   const port = Number(process.env['PORT'] || 3000);
   const isProd = process.env['NODE_ENV'] === 'production';
+  logStartupEnvironmentSummary(process.env);
 
   app.use(
     '/src/assets/images',
@@ -1000,10 +1173,20 @@ async function startServer() {
     }),
   );
 
+  const server = http.createServer(app);
+  attachOrionLiveWebSocket(server);
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: {
+        middlewareMode: true,
+        hmr: {
+          server,
+          path: '/__vite_hmr',
+        },
+        watch: process.env['DISABLE_HMR'] === 'true' ? null : undefined,
+      },
       appType: 'spa',
     });
     app.use(vite.middlewares);
@@ -1024,7 +1207,7 @@ async function startServer() {
     });
   }
 
-  app.listen(port, '0.0.0.0', () => {
+  server.listen(port, '0.0.0.0', () => {
     console.log(`CASE ZERO server active on http://0.0.0.0:${port}`);
   });
 }
