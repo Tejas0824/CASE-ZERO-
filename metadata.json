@@ -1,0 +1,6 @@
+{
+  "name": "CASE ZERO: The Lost World",
+  "description": "An AI-powered interactive lost-and-found investigation universe with multi-agent visual intelligence, evidence multiverse, mystery map, and secure ownership verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

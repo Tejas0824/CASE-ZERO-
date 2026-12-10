@@ -1,0 +1,123 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@layer base {
+  :root {
+    --font-display: 'Bricolage Grotesque', system-ui, sans-serif;
+    --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    --bg-obsidian: #090B12;
+    --bg-space: #111827;
+    --accent-cyan: #35D6F2;
+    --accent-amber: #FFB547;
+    --accent-violet: #8B6CFF;
+    --text-evidence: #F4F5F7;
+    --danger-crimson: #FF5263;
+  }
+
+  html,
+  body {
+    font-family: var(--font-body);
+    background-color: var(--bg-obsidian);
+    color: var(--text-evidence);
+    letter-spacing: 0.01em;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .font-mono,
+  .tabular-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+.cz-grid-backdrop {
+  background-image:
+    linear-gradient(to right, rgba(244, 245, 247, 0.035) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(244, 245, 247, 0.035) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.cz-glass {
+  background: rgba(15, 20, 32, 0.78);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgba(244, 245, 247, 0.09);
+}
+
+.cz-surface {
+  background: #101522;
+  border: 1px solid rgba(244, 245, 247, 0.08);
+}
+
+@keyframes cz-spin-slow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cz-dash-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+.animate-cz-spin {
+  animation: cz-spin-slow 18s linear infinite;
+}
+
+.animate-cz-spin-reverse {
+  animation: cz-spin-slow 26s linear infinite reverse;
+}
+
+.animate-cz-thread {
+  stroke-dasharray: 7 7;
+  animation: cz-dash-flow 1.8s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-cz-spin,
+  .animate-cz-spin-reverse,
+  .animate-cz-thread {
+    animation: none;
+  }
+}
+
+/* Dark theme harmonization for Leaflet OpenStreetMap tiles & popups */
+.leaflet-container {
+  background: #090B12 !important;
+  font-family: var(--font-body) !important;
+}
+
+.cz-dark-tiles {
+  filter: invert(100%) hue-rotate(195deg) brightness(88%) contrast(94%) saturate(60%);
+}
+
+.leaflet-popup-content-wrapper,
+.leaflet-popup-tip {
+  background: #111827 !important;
+  color: #F4F5F7 !important;
+  border: 1px solid rgba(244, 245, 247, 0.14);
+  border-radius: 6px !important;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55) !important;
+}
+
+.leaflet-control-attribution {
+  background: rgba(9, 11, 18, 0.78) !important;
+  color: #94A3B8 !important;
+  font-size: 10px !important;
+}
+
+.leaflet-control-attribution a {
+  color: #35D6F2 !important;
+}
