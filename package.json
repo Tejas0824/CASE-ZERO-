@@ -9,7 +9,10 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "test": "tsx --test src/utils/*.test.ts src/server/security.test.ts src/server/distributedStore.test.ts src/server/api.integration.test.ts",
+    "test:unit": "tsx --test src/utils/*.test.ts src/server/security.test.ts src/server/distributedStore.test.ts",
+    "test:integration": "tsx --test src/server/api.integration.test.ts"
   },
   "dependencies": {
     "@google/genai": "^3.9.0",

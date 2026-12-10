@@ -221,4 +221,42 @@ test('readRedisConfigFromEnv, parseSqlPoolConfig, and validateServerEnvironment 
   const serialized = JSON.stringify(healthyProd);
   assert.equal(serialized.includes('super-secret-value'), false);
   assert.equal(serialized.includes('secret-gemini-value'), false);
+
+  // Verify SQL pool boundary clamping & SSL flag
+  const clampedSql = parseSqlPoolConfig({
+    SQL_PORT: '99999',
+    SQL_POOL_MAX: '500',
+    SQL_IDLE_TIMEOUT_MS: 'invalid',
+    SQL_CONNECT_TIMEOUT_MS: '500',
+    SQL_SSL: 'true',
+    SQL_SSL_REJECT_UNAUTHORIZED: 'false',
+  });
+  assert.equal(clampedSql.port, 65535);
+  assert.equal(clampedSql.max, 50);
+  assert.equal(clampedSql.idleTimeoutMillis, 30_000);
+  assert.equal(clampedSql.connectionTimeoutMillis, 2_000);
+  assert.deepEqual(clampedSql.ssl, { rejectUnauthorized: false });
+
+  // Verify dev fallback warning references local directory fallback mode
+  const devReport = validateServerEnvironment({
+    NODE_ENV: 'development',
+    VITE_GOOGLE_MAPS_API_KEY: 'MY_GOOGLE_MAPS_API_KEY',
+  });
+  assert.equal(devReport.mapsConfigured, false);
+  assert.ok(
+    devReport.warnings.some((w) => w.includes('local directory fallback mode')),
+    'Dev report should indicate local directory fallback mode when Maps key is placeholder',
+  );
+});
+
+test('createInMemoryCacheStore.delete removes only targeted entries cleanly', async () => {
+  const cache = createInMemoryCacheStore<string>(10, 60_000);
+  const k1 = cache.computeKey('test', 'a');
+  const k2 = cache.computeKey('test', 'b');
+  await cache.set(k1, 'first');
+  await cache.set(k2, 'second');
+
+  await cache.delete(k1);
+  assert.equal(await cache.get(k1), null);
+  assert.equal(await cache.get(k2), 'second');
 });

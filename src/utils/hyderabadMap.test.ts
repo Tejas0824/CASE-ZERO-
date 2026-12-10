@@ -165,3 +165,19 @@ test('3D camera helpers clamp range, tilt, normalize heading, and compute smooth
   assert.ok(cam.tilt >= 50 && cam.range <= 3500);
 });
 
+test('isMapsQuotaError inspects Error metadata (code, status, cause) and handles circular objects safely', () => {
+  const errWithCode = Object.assign(new Error('MapsRequestError'), { code: 'RESOURCE_EXHAUSTED' });
+  assert.equal(isMapsQuotaError(errWithCode), true);
+
+  const errWithStatus = Object.assign(new Error('Upstream blocked'), { status: 429 });
+  assert.equal(isMapsQuotaError(errWithStatus), true);
+
+  const errTooMany = new Error('Too Many Requests from client');
+  assert.equal(isMapsQuotaError(errTooMany), true);
+
+  const circular: Record<string, unknown> = { detail: 'safe failure' };
+  circular.self = circular;
+  assert.doesNotThrow(() => isMapsQuotaError(circular));
+  assert.equal(isMapsQuotaError(circular), false);
+});
+

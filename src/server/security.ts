@@ -126,6 +126,9 @@ export function createImageAnalysisCache<T = CachedPrefillPayload>(
       }
       store.set(key, { value, expiresAt: now + ttlMs });
     },
+    delete(key: string): boolean {
+      return store.delete(key);
+    },
     size(): number {
       return store.size;
     },

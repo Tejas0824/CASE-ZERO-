@@ -214,7 +214,6 @@ app.get('/api/bootstrap', optionalAuth, async (req: AuthRequest, res) => {
     const caseNameByCode = new Map(cases.map((c) => [c.caseCode, c.itemName]));
 
     const activeCount = cases.filter((c) => c.status !== 'RESOLVED').length;
-    const resolvedCount = cases.filter((c) => c.status === 'RESOLVED').length;
     const matchCount = allMatches.filter((m) => m.status !== 'DISMISSED').length;
 
     res.json({

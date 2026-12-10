@@ -106,7 +106,7 @@ export function validateServerEnvironment(
   const mapsConfigured = Boolean(mapsKey && mapsKey !== 'MY_GOOGLE_MAPS_API_KEY');
   if (!mapsConfigured) {
     warnings.push(
-      'VITE_GOOGLE_MAPS_API_KEY is unset or placeholder; Hyderabad 3D Map will not load until configured.',
+      'VITE_GOOGLE_MAPS_API_KEY is unset or placeholder; Hyderabad 3D Map will run in local directory fallback mode until configured.',
     );
   }
 

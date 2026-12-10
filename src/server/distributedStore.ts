@@ -226,10 +226,7 @@ export function createInMemoryCacheStore<T>(
       inner.set(key, value);
     },
     async delete(key: string): Promise<void> {
-      // Clear single entry by resetting expired slot if needed
-      if (inner.get(key) !== null) {
-        inner.set(key, undefined as unknown as T, 0);
-      }
+      inner.delete(key);
     },
     getBackendName(): StoreBackendName {
       return 'memory';

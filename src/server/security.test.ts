@@ -189,3 +189,18 @@ test('mapCasesToHyderabadMarkers maps both Hyderabad and campus cases onto Hyder
   assert.equal(pins[1].lng, hydCase.publicLng);
   assert.equal(pins[1].accentHex, '#10B981');
 });
+
+test('createImageAnalysisCache.delete removes targeted entry and updates cache size accurately', () => {
+  const cache = createImageAnalysisCache<{ tag: string }>(5, 60_000);
+  const k1 = cache.computeKey('lost', 'payload-1');
+  const k2 = cache.computeKey('lost', 'payload-2');
+  cache.set(k1, { tag: 'watch' }, 1_000);
+  cache.set(k2, { tag: 'earbuds' }, 1_000);
+  assert.equal(cache.size(), 2);
+
+  assert.equal(cache.delete(k1), true);
+  assert.equal(cache.delete(k1), false);
+  assert.equal(cache.size(), 1);
+  assert.equal(cache.get(k1, 2_000), null);
+  assert.deepEqual(cache.get(k2, 2_000), { tag: 'earbuds' });
+});
